@@ -71,6 +71,25 @@ bin/validate                           # CI gate
 bin/export                             # → exports/references.{json,bib}
 ```
 
+### Tests and coverage
+
+The tools' regression suites are `bin/test_*.py`: dependency-free scripts,
+each run on its own (`python3 -I bin/test_yaml.py`). CI runs every one through
+`bin/coverage`, which measures line coverage of `bin/` as it goes:
+
+```sh
+pip install coverage==7.18.0           # only coverage needs it; the suites don't
+bin/coverage                           # → coverage-report/ (gitignored)
+open coverage-report/index.html
+```
+
+It writes `index.html`, `coverage.xml`, `badge.json` (a shields.io endpoint)
+and `summary.md`, and fails if any suite fails. `.coveragerc` says what is
+counted: every Python tool in `bin/`, extensionless ones included, tools a
+suite runs as a subprocess included, tools no suite runs at 0%. It measures
+and reports; there is no threshold. CI shows the figure in the job summary and
+uploads the report as the `coverage` artifact.
+
 Adding a source type is a **data** change: drop a template in `bin/adapters/`.
 Only touch `bin/ingest` if the type needs real metadata extraction.
 

@@ -19,16 +19,22 @@ jobs:
       # only test_yaml.py ran here, so test_record_yaml, test_check_locators,
       # test_check_pr_extraction and test_id_collisions gated nothing — the
       # defects they pin could have come back silently. Globbed rather than
-      # listed so a new suite is picked up by existing itself.
-      - name: regression tests
+      # listed so a new suite is picked up by existing itself. bin/coverage
+      # keeps that glob, runs each suite as `python -I`, and fails if any
+      # suite fails; it also measures bin/ (.coveragerc). Measured and
+      # reported only - no threshold. coverage is pinned here, not in the
+      # suites: they stay dependency-free.
+      - name: regression tests, with coverage (bin/coverage)
+        env: {PYTHON: python}
         run: |
-          set -e
-          fail=0
-          for t in bin/test_*.py; do
-            echo "--- $t"
-            python3 -I "$t" || fail=1
-          done
-          exit $fail
+          python -m pip install -q coverage==7.18.0
+          rc=0; bin/coverage coverage-report || rc=$?
+          cat coverage-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: keep the coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: {name: coverage, path: coverage-report/, if-no-files-found: ignore, include-hidden-files: false}
 
       - name: records and topics validate
         run: bin/validate

@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# coverage — run every bin/test_*.py under coverage.py and write its reports.
+#
+#   bin/coverage [OUT]
+#
+# OUT defaults to coverage-report/ (gitignored). It gets:
+#   OUT/index.html     the line-by-line report
+#   OUT/coverage.xml   for tools
+#   OUT/badge.json     a shields.io endpoint badge
+#   OUT/summary.md     the table CI appends to the job summary
+#
+# Measures, reports — never gates on a percentage. It fails only if a suite
+# fails, and only after every suite has run and the reports are written, so a
+# red run still says what was covered.
+#
+# What counts is in .coveragerc. Three things it does not do by default:
+#   - Tools under test as subprocesses (check-quotes, fx1-skeleton, render-w3c,
+#     check-pr-extraction) are measured: `patch = subprocess`, and an absolute
+#     COVERAGE_FILE so the children's data does not land in their temp cwd.
+#   - Extensionless tools are Python too. coverage.py only discovers unrun
+#     *.py files, so every bin/ file with a python shebang that no suite ran is
+#     added at 0% here — a tool with no test is counted, not invisible.
+#   - Suites still run under `python -I`, as CI always ran them.
+#
+# Needs coverage.py: pip install coverage==7.18.0 (CI pins it; the suites
+# themselves stay dependency-free).
+set -uo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+out="${1:-coverage-report}"
+mkdir -p "$out"; out="$(cd "$out" && pwd)"
+py="${PYTHON:-python3}"
+export COVERAGE_FILE="$out/.coverage"
+export COVERAGE_RCFILE="$ROOT/.coveragerc"
+cov() { "$py" -I -m coverage "$@" --rcfile="$COVERAGE_RCFILE"; }
+
+cov erase
+fail=0
+for t in bin/test_*.py; do
+  echo "--- $t"
+  "$py" -I -m coverage run --rcfile="$COVERAGE_RCFILE" "$t" </dev/null || { echo "::error::$t failed"; fail=1; }
+done
+cov combine -q
+
+# Python tools no suite ran: add them, empty, so they report as 0%.
+"$py" -I - "$COVERAGE_FILE" <<'PY'
+import pathlib, sys, coverage
+data = coverage.CoverageData(sys.argv[1]); data.read()
+seen = set(data.measured_files())
+unrun = sorted(str(p) for p in pathlib.Path("bin").iterdir()
+               if p.is_file() and not p.name.startswith("test_") and str(p) not in seen
+               and (p.suffix == ".py" or p.read_bytes()[:64].split(b"\n")[0].find(b"python") > 0))
+data.touch_files(unrun); data.write()
+PY
+
+cov report
+cov xml -q -o "$out/coverage.xml"
+cov html -q -d "$out" --title "library bin/ coverage"
+cov json -q -o "$out/coverage.json"
+"$py" -I - "$out" <<'PY'
+import json, sys
+out = sys.argv[1]
+t = json.load(open(f"{out}/coverage.json"))["totals"]
+pct = t["percent_covered"]
+color = "brightgreen" if pct >= 90 else "green" if pct >= 80 else "yellow" if pct >= 70 else "red"
+json.dump({"schemaVersion": 1, "label": "coverage: bin",
+           "message": f"{pct:.0f}%", "color": color}, open(f"{out}/badge.json", "w"))
+open(f"{out}/summary.md", "w").write(
+    "### Coverage: bin/ (bin/test_*.py)\n\n| Statements | Missed | Coverage |\n|---:|---:|---:|\n"
+    f"| {t['num_statements']} | {t['missing_lines']} | **{pct:.1f}%** |\n")
+PY
+rm -f "$out/coverage.json"
+echo "coverage: reports in $out"
+exit $fail
